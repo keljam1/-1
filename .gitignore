@@ -1,0 +1,19 @@
+# 编译产物（不需要提交）
+*.exe
+*.o
+*.obj
+*.a
+*.dll
+
+# 运行时由程序自动生成的数据文件（首次运行会重建默认数据）
+books.txt
+users.txt
+records.txt
+
+# 编辑器 / 系统临时文件
+.vscode/
+.idea/
+*.swp
+*.user
+Thumbs.db
+desktop.ini
