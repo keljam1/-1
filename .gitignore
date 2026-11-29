@@ -17,3 +17,9 @@ records.txt
 *.user
 Thumbs.db
 desktop.ini
+
+# CLion / CMake 构建目录
+cmake-build-*/
+build/
+.cache/
+compile_commands.json
