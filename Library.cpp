@@ -30,9 +30,11 @@
 #include "Util.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 // 三个数据文件名集中在此定义（声明在 Library.h 里）。
@@ -259,6 +261,63 @@ Book* Library::findBookByIsbn(const std::string& isbn) const {
     return findFirstPtr(books_, [&isbn](const Book& b) { return b.getIsbn() == isbn; });
 }
 
+// 【为什么要这个函数】借书、还书两个入口都要求用户"定位一本书"。
+// 原先只收 ISBN，可用户手里只有书名 —— 输入书名一律提示"未找到"，
+// 看起来就像功能坏了。这里统一支持模糊匹配：
+//   1. ISBN 精确相等 → 立刻就是这一本，不再模糊；
+//   2. 否则把关键字和四个字段都转小写做子串匹配（中文不受影响）。
+std::vector<Book*> Library::findBooksByKeyword(const std::string& key) const {
+    std::vector<Book*> hits;
+    if (key.empty()) return hits;
+
+    // 第一轮：ISBN 精确命中。ISBN 是唯一标识，命中就不该再列一堆别的书
+    for (std::string::size_type i = 0; i < books_.size(); ++i) {
+        if (books_[i]->getIsbn() == key) {
+            hits.push_back(books_[i].get());
+            return hits;
+        }
+    }
+
+    // 第二轮：子串模糊匹配
+    std::string k = toLower(key);
+    for (std::string::size_type i = 0; i < books_.size(); ++i) {
+        Book* b = books_[i].get();
+        if (toLower(b->getIsbn()).find(k)      != std::string::npos ||
+            toLower(b->getTitle()).find(k)     != std::string::npos ||
+            toLower(b->getAuthor()).find(k)    != std::string::npos ||
+            toLower(b->getPublisher()).find(k) != std::string::npos) {
+            hits.push_back(b);
+        }
+    }
+    return hits;
+}
+
+// 把"关键字"翻译成"一本书"：唯一命中直接返回，多本则列出来让用户选编号。
+// 返回 0 表示没找到或用户取消 —— 调用方只需判空，不用关心是哪一种。
+Book* Library::pickBookByKeyword(const std::string& key) {
+    std::vector<Book*> hits = findBooksByKeyword(key);
+    if (hits.empty()) {
+        std::cout << ">> 没有找到与「" << key << "」匹配的图书。\n"
+                  << "   可先用菜单 1 查询确认书名，或直接输入 ISBN。\n";
+        return 0;
+    }
+    if (hits.size() == 1) return hits[0];
+
+    std::cout << "\n>> 找到 " << hits.size() << " 本匹配的图书，请选择：\n";
+    for (std::string::size_type i = 0; i < hits.size(); ++i) {
+        std::cout << " " << (i + 1) << ". 《" << hits[i]->getTitle() << "》"
+                  << " ISBN:" << hits[i]->getIsbn()
+                  << " | 类型:" << hits[i]->getType()
+                  << " | 可借:" << hits[i]->getAvailable() << "\n";
+    }
+    int idx = readInt("请输入编号（0 取消）: ");
+    if (idx < 1 || static_cast<std::string::size_type>(idx) > hits.size()) {
+        std::cout << ">> 已取消。\n";
+        return 0;
+    }
+    return hits[static_cast<std::string::size_type>(idx - 1)];
+}
+
 Person* Library::findUser(const std::string& username) const {
     return findFirstPtr(users_, [&username](const Person& p) { return p.getUsername() == username; });
 }
@@ -319,6 +378,7 @@ bool Library::mainMenu() {
         case 1: login();        return true;
         case 2: createUser(false); return true;   // false：注册不允许造管理员
         case 0: return false;
+        case -1: return true;   // 直接回车或非法输入：readInt 已提示过，重画菜单即可
         default: std::cout << ">> 无效选项，请重新输入！\n"; return true;
     }
 }
@@ -469,6 +529,7 @@ void Library::readerMenu() {
             case 4: showMyRecords();  break;
             case 5: changeMyInfo();   break;
             case 6: changePassword(); break;
+            case -1: break;           // 回车/非法输入：readInt 已提示，直接重画菜单
             default: std::cout << ">> 无效选项，请重新输入！\n";
         }
     }
@@ -491,6 +552,7 @@ void Library::adminMenu() {
             case 9:  listUsers();        break;
             case 10: showAllRecords();   break;
             case 11: changePassword();   break;
+            case -1: break;              // 回车/非法输入：readInt 已提示，直接重画菜单
             default: std::cout << ">> 无效选项，请重新输入！\n";
         }
     }
@@ -515,13 +577,18 @@ void Library::searchBooks() {
 
     if (mode == 1) {
         std::string key = readLine("请输入关键字（直接回车显示全部）: ");
+        // 【为什么统一转小写】原来直接用 find 比较是区分大小写的，
+        // 输入 "c++" 就查不到《C++ Primer》—— 用户被迫记住书名的大小写。
+        // 现在关键字和字段都过一遍 toLower 再比，c++ / C++ / cpp 都能命中。
+        // 中文不受影响：toLower 只处理 ASCII 字节。
         // 空关键字时 find("") 恒为 0，四个条件全真 → 返回全部，
-        // 所以不必单独写"显示全部"的分支
-        list = filterPtrs(books_, [&key](const Book& b) {
-            return b.getTitle().find(key)     != std::string::npos ||
-                   b.getAuthor().find(key)    != std::string::npos ||
-                   b.getIsbn().find(key)      != std::string::npos ||
-                   b.getPublisher().find(key) != std::string::npos;
+        // 所以不必单独写"显示全部"的分支。
+        std::string k = toLower(key);
+        list = filterPtrs(books_, [&k](const Book& b) {
+            return toLower(b.getTitle()).find(k)     != std::string::npos ||
+                   toLower(b.getAuthor()).find(k)    != std::string::npos ||
+                   toLower(b.getIsbn()).find(k)      != std::string::npos ||
+                   toLower(b.getPublisher()).find(k) != std::string::npos;
         });
         printBookList(list);
     } else if (mode == 2) {
@@ -557,7 +624,12 @@ void Library::searchBooks() {
 void Library::printBookList(const std::vector<Book*>& list) const {
     std::cout << "------------------------------------------------------------\n";
     if (list.empty()) {
-        std::cout << "（没有符合条件的图书）\n";
+        // 【为什么要加提示】原来只输出一句"没有符合条件的图书"，
+        // 用户容易误以为是自己输入格式错了，而不是"确实没这本书"。
+        // 这里明确告诉他下一步能怎么做。
+        std::cout << "（没有符合条件的图书）\n"
+                  << "  提示：直接回车显示全部；也可以换成书名 / 作者 / ISBN 的\n"
+                  << "        一小段再试（关键字不区分大小写）。\n";
         std::cout << "------------------------------------------------------------\n";
         return;
     }
@@ -800,14 +872,14 @@ void Library::borrowBook() {
         return;
     }
 
-    std::string isbn = readLine("请输入要借阅的图书 ISBN（0 取消）: ");
-    if (isbn.empty() || isbn == "0") return;
+    std::string key = readLine("请输入要借阅图书的 ISBN 或书名（0 取消）: ");
+    if (key.empty() || key == "0") return;
 
-    Book* b = findBookByIsbn(isbn);
-    if (b == 0) {
-        std::cout << ">> 未找到该图书！\n";
-        return;
-    }
+    // 【为什么不再只认 ISBN】用户手里只有书名，背不出 13 位数字。
+    // pickBookByKeyword 会先试 ISBN 精确匹配，再按书名/作者模糊找；
+    // 命中多本时列出来让他选，避免"输入正确却说找不到"的错觉。
+    Book* b = pickBookByKeyword(key);
+    if (b == 0) return;
     std::cout << "图书信息：" << *b << "\n";   // 借之前让用户确认是哪一本
 
     std::string msg;
@@ -827,13 +899,51 @@ void Library::returnBook() {
         return;
     }
 
-    std::string isbn = readLine("请输入要归还的图书 ISBN（0 取消）: ");
-    if (isbn.empty() || isbn == "0") return;
-
-    Book* b = findBookByIsbn(isbn);
-    if (b == 0) {
-        std::cout << ">> 未找到该图书！\n";
+    // 【为什么先列"我的未归还记录"，而不是让用户背 ISBN】
+    // 还书时用户脑子里只有书名，ISBN 根本记不住。原来只收 ISBN，
+    // 输书名就提示"未找到"，看起来像功能坏了。这里直接把本人还没还的
+    // 书记出来编号，点一下就能还，同时顺带让他确认还的是哪一本。
+    const std::vector<BorrowRecord>& recs = reader->getRecords();
+    std::vector<int> pending;               // 存下标而不是拷贝记录，省一次深拷贝
+    for (std::string::size_type i = 0; i < recs.size(); ++i) {
+        if (!recs[i].returned) pending.push_back(static_cast<int>(i));
+    }
+    if (pending.empty()) {
+        std::cout << ">> 你当前没有未归还的图书。\n";
         return;
+    }
+
+    std::cout << "\n---------- 我的未归还借阅 ----------\n";
+    for (std::string::size_type j = 0; j < pending.size(); ++j) {
+        const BorrowRecord& r = recs[static_cast<std::string::size_type>(pending[j])];
+        // 书的借期由类型决定；书若已被删除，退化成默认 30 天，只影响显示
+        Book* pb   = findBookByIsbn(r.isbn);
+        int   days = (pb != 0) ? pb->borrowDays() : 30;
+        std::cout << " " << (j + 1) << ". 《" << r.bookTitle << "》"
+                  << " ISBN:" << r.isbn
+                  << " | 借出:" << r.borrowDate
+                  << " | 应还:" << addDays(r.borrowDate, days) << "\n";
+    }
+
+    std::string line = readLine("请输入要归还的编号（也可输入书名/ISBN，0 取消）: ");
+    if (line.empty() || line == "0") return;
+
+    Book* b = 0;
+    // 纯数字且落在列表范围内 → 当"编号"解释；其余一律当"书名/ISBN"关键字。
+    // 注意 ISBN 本身也是数字，但它远超列表长度，会自然落到关键字分支。
+    bool allDigits = (line.find_first_not_of("0123456789") == std::string::npos);
+    if (allDigits && std::stoi(line) >= 1 &&
+        std::stoi(line) <= static_cast<int>(pending.size())) {
+        int chosen = std::stoi(line);                                            // 用户看到的编号（从 1 开始）
+        int recIdx = pending[static_cast<std::string::size_type>(chosen - 1)];    // 编号 → 真实记录下标
+        b = findBookByIsbn(recs[static_cast<std::string::size_type>(recIdx)].isbn);
+        if (b == 0) {
+            std::cout << ">> 这本书已从馆藏中删除，无法在系统里归还，请联系管理员。\n";
+            return;
+        }
+    } else {
+        b = pickBookByKeyword(line);
+        if (b == 0) return;
     }
 
     std::string msg;
@@ -895,6 +1005,10 @@ void Library::showMyRecords() {
     std::cout << "------------------------------------------------------------\n"
               << " 共 " << recs.size() << " 条记录，其中借阅中 " << borrowing << " 本，"
               << "累计罚金 " << totalFine << " 元（借阅上限 " << current_->getMaxBorrow() << " 本）。\n";
+    // 【为什么补这一句】记录前面的 1. 2. 只是序号，很容易被当成菜单项，
+    // 用户回到菜单后接着输入序号或书名，就被判成"无效选项"。
+    // 这里明确一次，避免"看着像可点、点了没反应"的误会。
+    std::cout << "（以上 1、2… 仅为记录序号，不是菜单项；要归还图书请回菜单选 3）\n";
 }
 
 // 【解决】"管理员看不到全馆借阅情况"的问题。
@@ -1202,8 +1316,18 @@ int Library::readInt(const std::string& prompt) {
     std::string s = readLine(prompt);
     if (s.empty()) return -1;      // 直接回车 = -1（多数菜单里表示"取消"）
     try {
-        return std::stoi(s);       // "12abc" 会返回 12；"abc" 抛异常
+        std::string::size_type pos = 0;
+        int v = std::stoi(s, &pos);
+        // "12abc" 以前会被截成 12，用户以为输入生效了。这里把尾部残留
+        // 的非空白字符视为非法，行为更可预期。
+        while (pos < s.size() && std::isspace(static_cast<unsigned char>(s[pos]))) ++pos;
+        if (pos != s.size()) throw std::invalid_argument("trailing chars");
+        return v;
     } catch (const std::exception&) {
+        // 【为什么要回显原话】只提示"无效选项"时，用户不知道程序到底收到了
+        // 什么（多半是刚才那行字被当成菜单输入了）。把原话打出来，
+        // 一眼就能看出"哦，我把书名输到菜单里了"。
+        std::cout << ">> 「" << s << "」不是编号。请输入菜单左边的数字（0 表示返回/取消）。\n";
         return -1;                 // 非法输入统一当作取消，绝不崩溃
     }
 }

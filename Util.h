@@ -44,6 +44,23 @@ inline std::string trim(const std::string& s) {
     return s.substr(b, e - b + 1);
 }
 
+// 【解决】输入小写 "c++" 查不到《C++ Primer 中文版》的问题。
+// 原实现直接用 find 比较，区分大小写 —— 用户必须精确记住书名里的大小写。
+// 现在把关键字和字段都转小写再比，输入 c++ / C++ / Cpp 都能命中。
+//
+// 【为什么不整串统一转小写】只处理 ASCII 字母，其余字节原样保留：
+//   1) 中文在 UTF-8 里每字节都 > 127，直接传给 tolower 是未定义行为，
+//      所以先转 unsigned char，并且只处理 c < 128 的字节 —— 中文不会被破坏。
+//   2) 这样转出来的串只用于比较，不会回写到数据里。
+inline std::string toLower(const std::string& s) {
+    std::string r = s;
+    for (std::string::size_type i = 0; i < r.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(r[i]);
+        if (c < 128) r[i] = static_cast<char>(std::tolower(c));
+    }
+    return r;
+}
+
 // 【解决】把文件里的一行 "paper|9787...|C++ Primer|..." 变成 10 个字段。
 // 用 stringstream + getline 而不是 strtok：前者不会修改原字符串，
 // 也不会把连续分隔符（空字段）丢掉 —— 空字段对还原对象很重要。

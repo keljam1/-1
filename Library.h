@@ -70,6 +70,10 @@ private:
     //   findXxx  → 返回指针，用于"取出来看/改"
     //   indexOfXxx → 返回下标，用于 erase（vector 删除必须给迭代器）
     Book*   findBookByIsbn(const std::string& isbn) const;
+    // 关键字模糊找书：ISBN / 书名 / 作者 / 出版社，忽略大小写。
+    // 借书、还书时用户往往只记得书名，不该逼他背 13 位 ISBN。
+    std::vector<Book*> findBooksByKeyword(const std::string& key) const;
+    Book*   pickBookByKeyword(const std::string& key);   // 命中多本时交互选一本
     Person* findUser(const std::string& username) const;
     Reader* findReader(const std::string& username) const;   // 内部走 asReader()
     int     indexOfBook(const std::string& isbn) const;
