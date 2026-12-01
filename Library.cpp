@@ -37,6 +37,18 @@
 #include <stdexcept>
 #include <utility>
 
+// 关键字匹配规则只写一份：查询（searchBooks）与借还书定位
+// （findBooksByKeyword）共用，避免出现"这边查得到、那边说找不到"。
+// 注意参数 k 已经是小写，函数内部也把字段转小写，中文原样保留。
+namespace {
+bool matchKeyword(const Book& b, const std::string& k) {
+    return toLower(b.getIsbn()).find(k)      != std::string::npos ||
+           toLower(b.getTitle()).find(k)     != std::string::npos ||
+           toLower(b.getAuthor()).find(k)    != std::string::npos ||
+           toLower(b.getPublisher()).find(k) != std::string::npos;
+}
+}   // 匿名命名空间：只在本文件内可见，不会污染其他文件
+
 // 三个数据文件名集中在此定义（声明在 Library.h 里）。
 // 用静态成员而不是全局变量：名字被限定在 Library 作用域内，
 // 不会与其他文件的同名常量冲突。
@@ -278,16 +290,11 @@ std::vector<Book*> Library::findBooksByKeyword(const std::string& key) const {
         }
     }
 
-    // 第二轮：子串模糊匹配
+    // 第二轮：子串模糊匹配（与 searchBooks 共用 matchKeyword 规则）
     std::string k = toLower(key);
     for (std::string::size_type i = 0; i < books_.size(); ++i) {
         Book* b = books_[i].get();
-        if (toLower(b->getIsbn()).find(k)      != std::string::npos ||
-            toLower(b->getTitle()).find(k)     != std::string::npos ||
-            toLower(b->getAuthor()).find(k)    != std::string::npos ||
-            toLower(b->getPublisher()).find(k) != std::string::npos) {
-            hits.push_back(b);
-        }
+        if (matchKeyword(*b, k)) hits.push_back(b);
     }
     return hits;
 }
@@ -570,8 +577,27 @@ void Library::searchBooks() {
               << " 1. 按关键字查询（书名 / 作者 / ISBN / 出版社）\n"
               << " 2. 按资源类型查询\n"
               << " 3. 显示全部（按书名排序）\n";
-    int mode = readInt("请选择查询方式（0 取消）: ");
-    if (mode == 0) return;
+    // 【为什么不用 readInt】这一层只认 1/2/3，但用户手里拿的是书名，
+    // 经常直接把书名敲进来。用 readLine 拿到原文后就能兼容：
+    //   数字 1/2/3 → 走对应方式；非法数字 → 明确提示；
+    //   非数字文字 → 直接当成关键字查询，并顺带告诉他规范操作。
+    // 这样既不会让用户白输一遍，也避免了"不是编号 + 无效的查询方式"双重报错。
+    std::string line = readLine("请选择查询方式（1/2/3，0 取消；也可直接输入书名）: ");
+    if (line.empty() || line == "0") return;
+
+    if (line != "1" && line != "2" && line != "3") {
+        bool allDigits = (line.find_first_not_of("0123456789") == std::string::npos);
+        if (allDigits) {
+            std::cout << ">> 没有「" << line << "」这个查询方式，请输入 1 / 2 / 3（0 取消）。\n";
+            return;
+        }
+        std::cout << ">> 已按「" << line << "」直接查询。\n"
+                  << "   （规范操作：先输 1，再在下一个提示里输关键字）\n";
+        std::vector<Book*> list = findBooksByKeyword(line);
+        printBookList(list);
+        return;
+    }
+    int mode = line[0] - '0';
 
     std::vector<Book*> list;   // 只存指针，不复制对象（不拥有所有权）
 
@@ -579,21 +605,17 @@ void Library::searchBooks() {
         std::string key = readLine("请输入关键字（直接回车显示全部）: ");
         // 【为什么统一转小写】原来直接用 find 比较是区分大小写的，
         // 输入 "c++" 就查不到《C++ Primer》—— 用户被迫记住书名的大小写。
-        // 现在关键字和字段都过一遍 toLower 再比，c++ / C++ / cpp 都能命中。
-        // 中文不受影响：toLower 只处理 ASCII 字节。
-        // 空关键字时 find("") 恒为 0，四个条件全真 → 返回全部，
+        // 现在关键字和字段都过一遍 toLower 再比，c++ / C++ 都能命中；
+        // 中文不受影响（toLower 只处理 ASCII 字节）。
+        // 空关键字时 matchKeyword 里的 find("") 恒为 0 → 返回全部，
         // 所以不必单独写"显示全部"的分支。
         std::string k = toLower(key);
-        list = filterPtrs(books_, [&k](const Book& b) {
-            return toLower(b.getTitle()).find(k)     != std::string::npos ||
-                   toLower(b.getAuthor()).find(k)    != std::string::npos ||
-                   toLower(b.getIsbn()).find(k)      != std::string::npos ||
-                   toLower(b.getPublisher()).find(k) != std::string::npos;
-        });
+        list = filterPtrs(books_, [&k](const Book& b) { return matchKeyword(b, k); });
         printBookList(list);
     } else if (mode == 2) {
         std::cout << " 1. 纸质书   2. 杂志   3. 电子资源\n";
         int type = readInt("请选择类型: ");
+        if (type == -1) return;   // readInt 已回显原话并提示，不再叠加"无效的类型"
         std::string typeName;
         if (type == 1)      typeName = "纸质书";
         else if (type == 2) typeName = "杂志";
