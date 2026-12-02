@@ -11,7 +11,7 @@ users.txt
 records.txt
 
 # 编辑器 / 系统临时文件
-.vscode/
+# 注：.vscode/tasks.json 与 launch.json 需要提交（答辩 F5 一键编译调试要用）
 .idea/
 *.swp
 *.user

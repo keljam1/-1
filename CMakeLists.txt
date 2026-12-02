@@ -1,51 +1,42 @@
-cmake_minimum_required(VERSION 3.20)
-project(LibraryManagementSystem CXX)
+# ============================================================================
+# CMake 构建配置（等价于命令行那条 g++ 命令，只给 IDE 看，不参与程序运行逻辑）
+# ----------------------------------------------------------------------------
+# 【答辩定位】老师问「IDE 怎么配置 / 为什么有这个文件」→ 翻这里
+#   · 只列 4 个 .cpp        → add_executable(library ...)
+#   · C++11 标准            → CMAKE_CXX_STANDARD 11
+#   · 编译警告              → target_compile_options(-Wall -Wextra)
+#   · MSVC 中文乱码         → /utf-8
+#   · exe 输出到源码目录    → CMAKE_RUNTIME_OUTPUT_DIRECTORY（保证能找到三个 txt）
+#   · 头文件登记给 IDE      → target_sources(... .h)，仅影响补全跳转，不影响编译
+# ============================================================================
+cmake_minimum_required(VERSION 3.10)
+project(LibrarySystem LANGUAGES CXX)
 
-# 与命令行编译保持一致：-std=c++11
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 让生成的 library.exe 落在源码目录，和 books/users/records.txt 同级，
-# 这样程序用相对路径读写数据文件不会跑偏。
+# 关键：让 library.exe 落在源码目录，与 books.txt / users.txt / records.txt 同级。
+# 程序用相对路径打开数据文件，若 exe 跑到 build/ 里就会找不到数据。
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
 
-# MSVC 下源码是 UTF-8，必须加 /utf-8，否则中文字符串会乱码
-if (MSVC)
-    add_compile_options(/utf-8)
-else()
-    add_compile_options(-Wall -Wextra)
-endif()
-
-# 全部源文件构成一个可执行目标
 add_executable(library
     main.cpp
     Book.cpp
-    PaperBook.cpp
-    Magazine.cpp
-    EBook.cpp
-    Person.cpp
-    Reader.cpp
-    Student.cpp
-    Teacher.cpp
-    Admin.cpp
-    Record.cpp
+    User.cpp
     Library.cpp
 )
 
-# 头文件登记进目标：CLion 才会认为它们"属于项目目标"，
-# 从而提供补全、跳转、检查，顶部那条黄色提示也会消失。
+# 把头文件登记到 target：CLion / VS Code CMake Tools 才会给补全和跳转
 target_sources(library PRIVATE
-    Book.h
-    PaperBook.h
-    Magazine.h
-    EBook.h
-    Person.h
-    Reader.h
-    Student.h
-    Teacher.h
-    Admin.h
-    Record.h
-    Library.h
     Util.h
+    Book.h
+    User.h
+    Library.h
 )
+
+if(MSVC)
+    target_compile_options(library PRIVATE /utf-8 /W4)
+else()
+    target_compile_options(library PRIVATE -Wall -Wextra)
+endif()

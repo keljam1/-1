@@ -1,0 +1,47 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "运行（独立窗口，推荐答辩用）",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\library.exe",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [],
+      "externalConsole": true,
+      "MIMode": "gdb",
+      "miDebuggerPath": "D:\\mingw64\\mingw64\\bin\\gdb.exe",
+      "setupCommands": [
+        {
+          "description": "启用 gdb 整齐打印",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ],
+      "preLaunchTask": "编译 library.exe"
+    },
+    {
+      "name": "运行（在 VS Code 终端里）",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\library.exe",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [],
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "D:\\mingw64\\mingw64\\bin\\gdb.exe",
+      "setupCommands": [
+        {
+          "description": "启用 gdb 整齐打印",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ],
+      "preLaunchTask": "编译 library.exe"
+    }
+  ]
+}

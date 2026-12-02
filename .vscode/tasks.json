@@ -1,0 +1,46 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "编译 library.exe",
+      "detail": "全部 .cpp 一起编译，带 -g 便于 F5 调试时断点对得上源码行",
+      "type": "process",
+      "command": "g++",
+      "args": [
+        "-std=c++11",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-o",
+        "library.exe",
+        "main.cpp",
+        "Book.cpp",
+        "User.cpp",
+        "Library.cpp"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "编译并运行",
+      "detail": "先编译，再启动程序",
+      "type": "process",
+      "command": "${workspaceFolder}\\library.exe",
+      "dependsOn": "编译 library.exe",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true,
+        "clear": true
+      }
+    }
+  ]
+}

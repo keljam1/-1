@@ -1,129 +1,148 @@
-// ============================================================
-// Book.h : 图书资源抽象基类
-//
-// 【本类解决的问题】
-//   1. "三种资源怎么统一管理"：纸质书、杂志、电子资源的字段和规则都不同，
-//      若各写一套，Library 里就要为每种资源写一套增删改查。这里抽出
-//      公共字段（ISBN/书名/作者/出版社/年份/数量）和统一接口，派生类只
-//      补差异 —— 于是一个 vector<unique_ptr<Book>> 就能装下全部。
-//   2. "规则写在哪"：借期 30/15/7 天、罚金 0.5/0.3/0 元，这些是各资源
-//      自己的知识。用纯虚函数 borrowDays() / finePerDay() 让对象自己回答，
-//      Library 永远不写 if (类型 == ...) 这样的分支。
-//   3. "抽象类不能实例化"：Book 有 7 个纯虚函数，编译器直接禁止
-//      new Book(...)，从语法层面保证不会出现"四不像"的资源对象。
-//   4. "通过基类指针 delete 会漏析构"：虚析构函数解决这个问题 ——
-//      没有 virtual ~Book()，delete 基类指针时派生类的成员不会被释放。
-//   5. "数据先校验再入库"：validate() 在构造函数里调用，非法数据直接
-//      抛 std::invalid_argument，系统里不存在半合法对象（实验一要求）。
-//   6. "库里已有 ISBN 再添加"：operator== 让查找写成 findBookByIsbn，
-//      不必到处比较字符串（实验四要求：运算符重载）。
-//   7. "按书名排序"：operator< 让 std::sort 直接可用，排序逻辑不散在
-//      调用处（实验四）。
-//   8. "一行文本怎么变回对象"：静态工厂 parse() 读首列类型名，决定
-//      new 哪个子类（实验六：文件持久化）。
-//   9. "拷贝 Library 时怎么复制资源"：clone() 提供多态深拷贝，
-//      调用方不需要知道具体是哪种书。
-//
-//   指导书对应：实验一（构造/校验）、实验三（继承派生）、
-//   实验四（虚函数/运算符重载）、实验五（容器）、实验六（文件）。
-// ============================================================
+/* ============================================================================
+ * 文件：Book.h          职责：★ 全部图书类（抽象基类 + 三种派生）都在这一个文件
+ * ----------------------------------------------------------------------------
+ * 【答辩定位】老师问什么 → 翻这里（这是 25% 那一栏的主战场）
+ *   · 基类和子类怎么区分        → class Book（有 = 0）/ class PaperBook : public Book
+ *   · 哪里用了纯虚函数          → Book 里 7 个 "... = 0" 的声明
+ *   · 虚析构为什么必须 virtual  → virtual ~Book()
+ *   · 普通虚函数与纯虚的区别    → isDigital()（有默认实现，只有 EBook 覆盖）
+ *   · 不同类型显示不同信息      → displayExtra()（纯虚），实现见 Book.cpp
+ *   · 运算符重载在哪            → operator<< / operator== / operator<（本文件内）
+ *   · 对象怎么存成一行文本      → toLine()；一行文本怎么还原对象 → createFromLine()
+ *   · 两种构造（实验一）        → Book() 默认构造 / Book(...) 带参重载构造
+ *   · 数据合法性验证            → validate()（调 Util.h 的 isValidIsbn）
+ *   · 增加/减少馆藏数量         → addCount() / subCount()
+ * ----------------------------------------------------------------------------
+ * 三棵继承树全貌（答辩可直接画这个）：
+ *                 Book（抽象基类，不能 new）
+ *          ┌───────┼────────┐
+ *     PaperBook  Magazine  EBook
+ *     一般图书     杂志    电子资源
+ * ----------------------------------------------------------------------------
+ * 对应评分栏：25% 继承派生与虚函数多态 / 15% 类设计与对象使用 / 15% 文件流
+ * ==========================================================================*/
 #ifndef BOOK_H
 #define BOOK_H
 
 #include <iostream>
-#include <memory>
-#include <stdexcept>
 #include <string>
+#include <vector>
+#include "Util.h"
 
 class Book {
 public:
-    // ---- 默认构造函数（实验一要求：每个类都要有）----
-    // 存在的意义：允许派生类先构造再赋值，也让"对象数组"这类写法可行
-    Book();
-    // ---- 重载构造函数（实验一要求）----
-    Book(const std::string& isbn,
+    Book();                                   // 默认构造（实验一）
+    Book(const std::string& isbn,            // 带参重载构造（实验一）
          const std::string& title,
          const std::string& author,
          const std::string& publisher,
-         int year,
-         int count);
+         int year, double price, int pages, int total, int available);
+    virtual ~Book() {}                        // ★ 基类析构必须是虚函数
 
-    // 【关键】基类析构必须 virtual：
-    // Library 里存的是 unique_ptr<Book>，实际指向 PaperBook 等派生类对象。
-    // 若析构不是虚函数，delete 时只调 Book 的析构，派生类成员（shelf_ 等
-    // 的 string 内存）不会被释放 —— 这就是"多态删除不完整"的经典陷阱。
-    virtual ~Book() {}
+    /* ---- 7 个纯虚函数：统一接口，派生类必须全部实现；含纯虚的类是抽象类 ---- */
+    virtual std::string typeName()    const = 0;   // "一般图书" / "杂志" / "电子资源"
+    virtual int         borrowDays()  const = 0;   // 借期（30 / 15 / 7 天）
+    virtual double      finePerDay()  const = 0;   // 逾期罚金（0.5 / 0.3 / 0 元）
+    virtual void        displayExtra(std::ostream& os) const = 0;  // 按类型显示差异信息
+    virtual std::string extraToLine() const = 0;   // 派生类字段 → 文本
+    virtual void        setExtraFromLine(const std::string& s) = 0; // 文本 → 派生类字段
+    virtual Book*       clone()       const = 0;   // 多态深拷贝
 
-    // ---------------- 纯虚函数：统一接口（=0 表示派生类必须实现）----------------
-    virtual std::string getType() const = 0;                 // 资源类型名
-    virtual std::string serialize() const = 0;               // 序列化为一行文本
-    virtual bool        isDigital() const = 0;               // 是否电子资源（决定权限）
-    virtual int         borrowDays() const = 0;              // 允许借阅天数
-    virtual double      finePerDay() const = 0;              // 逾期罚金（元 / 天）
-    virtual void        displayExtra(std::ostream& os) const = 0; // 各类型特有的信息
-    virtual Book*       clone() const = 0;                   // 多态深拷贝
+    /* ---- 普通虚函数：大多数子类一样、个别例外才覆盖 ---- */
+    virtual bool isDigital() const { return false; }   // 只有 EBook 覆盖成 true
 
-    // ---------------- 虚函数：统一显示（有默认实现）----------------
-    // 【解决】三种资源显示格式不一致的问题。
-    // 做法是"模板方法"：公共字段在这里打印一次，然后调用 displayExtra()
-    // 让派生类补自己那段。子类不需要重写整个 display，只补差异，
-    // 也就保证了"书名在哪个位置显示"在所有类型里完全一致。
-    virtual void display(std::ostream& os) const;
+    /* ---- 所有类型共用的行为 ---- */
+    bool        validate() const;                     // 实验一：ISBN / 字段合法性
+    void        display(std::ostream& os) const;      // 模板方法：公共字段 + 虚 displayExtra
+    std::string toLine() const;                       // 实验六：对象 → 一行文本
+    static Book* createFromLine(const std::string& line);  // 工厂：一行文本 → 派生类对象
 
-    // ---------------- 通用访问接口 ----------------
+    bool isAvailable() const { return available_ > 0; }
+    void borrowOne() { if (available_ > 0) --available_; }
+    void returnOne() { if (available_ < total_) ++available_; }
+    bool addCount(int n);                              // 增加馆藏数量
+    bool subCount(int n);                              // 减少馆藏数量
+
+    /* get / set（实验一要求「初始化、修改、获取、输出」） */
     const std::string& getIsbn()      const { return isbn_; }
     const std::string& getTitle()     const { return title_; }
     const std::string& getAuthor()    const { return author_; }
     const std::string& getPublisher() const { return publisher_; }
-    int  getYear()      const { return year_; }
-    int  getCount()     const { return count_; }      // 馆藏总数量
-    int  getAvailable() const { return available_; }  // 当前可借数量
+    int    getYear()      const { return year_; }
+    double getPrice()     const { return price_; }
+    int    getPages()     const { return pages_; }
+    int    getTotal()     const { return total_; }
+    int    getAvailable() const { return available_; }
 
-    // 修改接口都带校验：不合法直接抛异常，绝不写进成员
-    void setTitle(const std::string& title);
-    void setAuthor(const std::string& author);
-    void setPublisher(const std::string& publisher);
-    void setYear(int year);
-    void setCount(int count);      // 修改馆藏总量（不得小于已借出数量）
+    void setIsbn     (const std::string& v) { isbn_ = v; }
+    void setTitle    (const std::string& v) { title_ = v; }
+    void setAuthor   (const std::string& v) { author_ = v; }
+    void setPublisher(const std::string& v) { publisher_ = v; }
+    void setYear     (int v)    { year_ = v; }
+    void setPrice    (double v) { price_ = v; }
+    void setPages    (int v)    { pages_ = v; }
+    void setTotal    (int v)    { total_ = v; }
+    void setAvailable(int v)    { available_ = v; }
 
-    // ---------------- 借还操作 ----------------
-    // 【解决】"借出 3 本、还剩几本可借"的计数问题。
-    // count_ 是总量（管理员可改），available_ 是可借数（借还时变），
-    // 两者分开存：否则无法在运行时回答"还有几本没还回来"。
-    bool isAvailable() const { return available_ > 0; }  // 是否可借
-    bool borrowOne();                                    // 可借则数量 -1
-    bool returnOne();                                    // 归还则数量 +1
-
-    // ---------------- 运算符重载（实验四要求）----------------
-    // operator== 两种重载：既能比较两个 Book 对象，也能直接和 ISBN 字符串比，
-    // 于是 b == "9787111001" 这种写法合法，调用处更自然
-    bool operator==(const Book& rhs) const { return isbn_ == rhs.isbn_; }
-    bool operator==(const std::string& isbn) const { return isbn_ == isbn; }
-    bool operator<(const Book& rhs) const { return title_ < rhs.title_; }  // 按书名排序
-
-    // 【解决】"打印一本书"要写 b.display(cout) 的问题：
-    // 重载 << 后可以写 cout << *b，与内置类型用法一致。
-    // 关键点：内部调的是虚函数 display，所以 cout << 基类引用 也能
-    // 正确打印派生类的特有信息 —— 这是"运算符 + 多态"的组合。
+    /* 运算符重载（实验四）。注意：operator<< 内调用 display()，而 display() 内
+     * 调用虚 displayExtra() —— 所以一条 cout << *b 就走完了多态。 */
+    bool operator==(const Book& o) const { return isbn_ == o.isbn_; }
+    bool operator< (const Book& o) const { return title_ < o.title_; }
     friend std::ostream& operator<<(std::ostream& os, const Book& b) {
-        b.display(os);   // 通过虚函数完成多态输出
+        b.display(os);
         return os;
     }
 
-    // ---------------- 静态工具 ----------------
-    static bool isValidIsbn(const std::string& isbn);          // 校验 ISBN 合法性
-    static std::unique_ptr<Book> parse(const std::string& line); // 工厂：由一行文本创建具体对象
-
 protected:
-    void validate() const;   // 数据成员合法性校验，非法时抛 std::invalid_argument
+    void setBase(const std::vector<std::string>& f);  // 供工厂还原基类字段
 
-    std::string isbn_;
-    std::string title_;
-    std::string author_;
-    std::string publisher_;
-    int year_;
-    int count_;       // 馆藏总数量
-    int available_;   // 当前可借数量（= count_ - 已借出数）
+    std::string isbn_, title_, author_, publisher_;
+    int         year_, pages_, total_, available_;
+    double      price_;
 };
 
-#endif // BOOK_H
+/* ---------------- 派生类：声明在 .h，实现在 Book.cpp（实验一「多文件组织」）---- */
+class PaperBook : public Book {
+public:
+    PaperBook();
+    std::string typeName() const override;
+    int         borrowDays() const override;
+    double      finePerDay() const override;
+    void        displayExtra(std::ostream& os) const override;
+    std::string extraToLine() const override;
+    void        setExtraFromLine(const std::string& s) override;
+    Book*       clone() const override;
+private:
+    std::string binding_;      // 一般图书特有：装帧（精装 / 平装）
+};
+
+class Magazine : public Book {
+public:
+    Magazine();
+    std::string typeName() const override;
+    int         borrowDays() const override;
+    double      finePerDay() const override;
+    void        displayExtra(std::ostream& os) const override;
+    std::string extraToLine() const override;
+    void        setExtraFromLine(const std::string& s) override;
+    Book*       clone() const override;
+private:
+    std::string issue_;        // 杂志特有：期号
+};
+
+class EBook : public Book {
+public:
+    EBook();
+    std::string typeName()   const override;
+    int         borrowDays() const override;
+    double      finePerDay() const override;
+    void        displayExtra(std::ostream& os) const override;
+    std::string extraToLine() const override;
+    void        setExtraFromLine(const std::string& s) override;
+    Book*       clone() const override;
+    bool        isDigital() const override;   // ★ 普通虚函数：只有电子资源覆盖
+private:
+    std::string format_;       // 电子资源特有：格式（PDF / EPUB）
+};
+
+#endif
