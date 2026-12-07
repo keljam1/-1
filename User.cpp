@@ -1,25 +1,15 @@
 /* ============================================================================
- * 文件：User.cpp        职责：BorrowRecord + Person 家族的「函数定义」
- * ----------------------------------------------------------------------------
- * 【答辩定位】老师问什么 → 翻这里
- *   · 借书四道关卡（45%）      → Person::borrow（空指针 / 权限 / 库存 / 上限）
- *   · 多态到底体现在哪        → borrow 里一句 canBorrow(*book) 和 book->borrowDays()
- *                                 全程没有一处 if (类型 == 电子资源)
- *   · 不同类型读者不同权限    → 搜 canBorrow：Student 拒绝电子，Teacher 全放行
- *   · 罚金是查询时现算的吗    → 是。returnBook 才结算并存进 fine 字段
- *   · 一行文本还原成记录对象  → BorrowRecord::fromLine
- *   · 文件里记录怎么找到主人  → Library.cpp 的 load() 按 account 分发
- * ----------------------------------------------------------------------------
- * 对应评分栏：45% 功能实现 / 25% 虚函数多态 / 15% 组合与依赖关系
+ * 文件：User.cpp        借阅记录 + 人员家族的函数定义：借还流程与角色差异
  * ==========================================================================*/
 #include "User.h"
 #include "Book.h"
 #include <sstream>
 
-/* ---------------- BorrowRecord ---------------- */
+/* ---------------- BorrowRecord：借还记录的存取与计算 ---------------- */
 BorrowRecord::BorrowRecord() : returned(false), fine(0.0) {}
 
-// 逾期天数 = max(0, 结算日 - 应还日)。应还日 = 借出日 + 该类资源的借期
+// 逾期天数 = 结算日 - 应还日；应还日 = 借出日 + 该类资源的借期。
+// 未归还时以今天为结算日，已归还时用实际归还日；小于 0 表示没逾期
 int BorrowRecord::overdueDays(int borrowDays) const {
     if (borrowDate.size() < 10) return 0;
     std::string due = addDays(borrowDate, borrowDays);
@@ -28,10 +18,12 @@ int BorrowRecord::overdueDays(int borrowDays) const {
     return d > 0 ? d : 0;
 }
 
+// 罚金 = 逾期天数 × 该书每天罚金
 double BorrowRecord::fineAmount(int borrowDays, double perDay) const {
     return overdueDays(borrowDays) * perDay;
 }
 
+// 序列化：7 个字段用 '|' 拼成一行
 std::string BorrowRecord::toLine() const {
     std::ostringstream os;
     os << account << '|' << isbn << '|' << title << '|' << borrowDate << '|'
@@ -39,9 +31,10 @@ std::string BorrowRecord::toLine() const {
     return os.str();
 }
 
+// 反序列化：按 '|' 切字段填入；字段不足或关键字段为空都判为坏行
 bool BorrowRecord::fromLine(const std::string& line, BorrowRecord& out) {
     std::vector<std::string> f = split(line);
-    if (f.size() < 6) return false;               // 坏行跳过
+    if (f.size() < 6) return false;               // 字段不足，跳过这行
     out.account    = f[0];
     out.isbn       = f[1];
     out.title      = f[2];
@@ -55,13 +48,14 @@ bool BorrowRecord::fromLine(const std::string& line, BorrowRecord& out) {
     return !out.account.empty() && !out.isbn.empty();
 }
 
-/* ---------------- Person 基类 ---------------- */
+/* ---------------- Person 基类：构造、统计、借还、序列化 ---------------- */
 Person::Person() {}
 
 Person::Person(const std::string& account, const std::string& password,
                const std::string& name, const std::string& id, const std::string& dept)
     : account_(account), password_(password), name_(name), id_(id), dept_(dept) {}
 
+// 统计未归还本数：遍历自己的记录，只数 returned == false 的
 int Person::currentBorrowCount() const {
     int n = 0;
     for (std::size_t i = 0; i < records_.size(); ++i)
@@ -69,16 +63,18 @@ int Person::currentBorrowCount() const {
     return n;
 }
 
+// 累计罚金：把各条记录已结算的罚金加起来
 double Person::totalFine() const {
     double s = 0.0;
     for (std::size_t i = 0; i < records_.size(); ++i) s += records_[i].fine;
     return s;
 }
 
-// 借书：四道关卡 + 同时改人和书的状态。全部差异都来自虚函数，无类型判断
+// 借书：依次过四道关卡（空指针 → 权限 → 库存 → 上限），通过后改书和人的状态。
+// 差异全部来自虚函数（canBorrow / maxBorrow / borrowDays），没有类型判断
 bool Person::borrow(Book* book, const std::string& date, std::string& msg) {
     if (book == 0) { msg = ">> 未找到该图书。"; return false; }
-    if (!canBorrow(*book)) {                       // ★ 虚：不同角色权限不同
+    if (!canBorrow(*book)) {                       // 权限关卡：不同角色结果不同
         msg = ">> 你的角色【" + roleName() + "】不能借阅【" + book->typeName() + "】。";
         return false;
     }
@@ -86,15 +82,15 @@ bool Person::borrow(Book* book, const std::string& date, std::string& msg) {
         msg = ">> 《" + book->getTitle() + "》已无可借复本。";
         return false;
     }
-    if (currentBorrowCount() >= maxBorrow()) {     // ★ 虚：不同角色上限不同
+    if (currentBorrowCount() >= maxBorrow()) {     // 上限关卡：不同角色上限不同
         std::ostringstream os;
         os << ">> 已达借阅上限 " << maxBorrow() << " 本。";
         msg = os.str();
         return false;
     }
 
-    book->borrowOne();                             // ★ 改书的状态（地址传递才改得到）
-    BorrowRecord r;
+    book->borrowOne();                             // 改书：可借数减 1
+    BorrowRecord r;                                // 造一条新记录
     r.account    = account_;
     r.isbn       = book->getIsbn();
     r.title      = book->getTitle();
@@ -102,47 +98,50 @@ bool Person::borrow(Book* book, const std::string& date, std::string& msg) {
     r.returnDate = "";
     r.returned   = false;
     r.fine       = 0.0;
-    records_.push_back(r);                         // ★ 改人的状态（组合：记录挂在我身上）
+    records_.push_back(r);                         // 改人：记录挂到自己的 vector 上
 
     std::ostringstream os;
     os << ">> 借阅成功：《" << book->getTitle() << "》，借期 "
        << book->borrowDays() << " 天，应还 " << addDays(date, book->borrowDays()) << "。";
-    msg = os.str();                               // ★ 虚：不同资源借期不同
+    msg = os.str();                                // 借期按资源类型动态决定
     return true;
 }
 
-// 还书：找本人未归还记录 → 现算逾期与罚金 → 加回库存
+// 还书：找到本人未归还的同 ISBN 记录 → 现算罚金 → 标记归还 → 库存加回
 bool Person::returnBook(Book* book, const std::string& date, std::string& msg) {
     if (book == 0) { msg = ">> 未找到该图书。"; return false; }
     for (std::size_t i = 0; i < records_.size(); ++i) {
         BorrowRecord& r = records_[i];
-        if (r.returned || r.isbn != book->getIsbn()) continue;
-        int    days = book->borrowDays();          // ★ 虚：借期按资源类型
-        double per  = book->finePerDay();          // ★ 虚：罚金按资源类型
-        double f    = r.fineAmount(days, per);
+        if (r.returned || r.isbn != book->getIsbn()) continue;  // 跳过已还的和别的书
+        int    days = book->borrowDays();          // 借期按资源类型
+        double per  = book->finePerDay();          // 日罚金按资源类型
+        double f    = r.fineAmount(days, per);     // 结算罚金
         r.returnDate = date;
         r.returned   = true;
         r.fine       = f;
-        book->returnOne();
+        book->returnOne();                         // 库存加回
         std::ostringstream os;
         os << ">> 归还成功：《" << book->getTitle() << "》，逾期 "
            << r.overdueDays(days) << " 天，罚金 " << f << " 元。";
         msg = os.str();
         return true;
     }
-    msg = ">> 你名下没有这本未归还的图书。";
+    msg = ">> 你名下没有这本未归还的图书。";         // 没找到对应记录
     return false;
 }
 
+// 序列化：首列写角色名，读文件时据此还原派生类
 std::string Person::toLine() const {
     return roleName() + "|" + account_ + "|" + password_ + "|" + name_
            + "|" + id_ + "|" + dept_;
 }
 
+// 反序列化辅助：把切好的字段回填到公共成员
 void Person::setBase(const std::vector<std::string>& f) {
     account_ = f[1]; password_ = f[2]; name_ = f[3]; id_ = f[4]; dept_ = f[5];
 }
 
+// 工厂函数：按首列角色名创建 Student / Teacher / Admin，账号为空则判坏行
 Person* Person::createFromLine(const std::string& line) {
     std::vector<std::string> f = split(line);
     if (f.size() < 6) return 0;
@@ -156,21 +155,22 @@ Person* Person::createFromLine(const std::string& line) {
     return p;
 }
 
-/* ---------------- Student：学生 ---------------- */
+/* ---------------- 三种角色的差异实现 ---------------- */
+// 学生：上限 5；不能借电子资源；编号显示"学号"
 int         Student::maxBorrow() const { return 5; }
-bool        Student::canBorrow(const Book& b) const { return !b.isDigital(); }  // 不借电子资源
+bool        Student::canBorrow(const Book& b) const { return !b.isDigital(); }
 std::string Student::roleName()   const { return "学生"; }
 std::string Student::idLabel()    const { return "学号"; }
 Person*     Student::clone()      const { return new Student(*this); }
 
-/* ---------------- Teacher：教师 ---------------- */
+// 教师：上限 10；所有资源都能借；编号显示"工号"
 int         Teacher::maxBorrow() const { return 10; }
-bool        Teacher::canBorrow(const Book& /*b*/) const { return true; }        // 全部资源可借
+bool        Teacher::canBorrow(const Book& /*b*/) const { return true; }
 std::string Teacher::roleName()   const { return "教师"; }
 std::string Teacher::idLabel()    const { return "工号"; }
 Person*     Teacher::clone()      const { return new Teacher(*this); }
 
-/* ---------------- Admin：管理员（只管理，不借书）---------------- */
+// 管理员：上限 0，不能借书；isAdmin() 为 true 决定进入管理菜单
 int         Admin::maxBorrow() const { return 0; }
 bool        Admin::canBorrow(const Book& /*b*/) const { return false; }
 std::string Admin::roleName()   const { return "管理员"; }
