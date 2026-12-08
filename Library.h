@@ -9,6 +9,7 @@
 #include <vector>
 #include "Book.h"
 #include "User.h"
+#include "Admin.h"
 
 class Library {
 public:
@@ -20,19 +21,21 @@ public:
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
 
-    void load();                 // 从三个 txt 读入数据
-    void save() const;           // 把全部数据写回三个 txt
+    void load();                 // 从四个 txt 读入数据
+    void save() const;           // 把全部数据写回四个 txt
     void run();                  // 程序主循环
 
 private:
     /* 用 vector<unique_ptr<基类>>：一个容器统一装所有派生类，既实现多态又自动释放 */
     std::vector<std::unique_ptr<Book> >   books_;    // 全部图书资源
-    std::vector<std::unique_ptr<Person> > users_;    // 全部用户
-    Person* current_;            // 当前登录用户：指向 users_ 里的对象，不拥有
+    std::vector<std::unique_ptr<Person> > users_;    // 学生 / 教师，与管理员分开
+    std::vector<std::unique_ptr<Admin> >  admins_;   // 管理员，独立存储和独立菜单
+    Person* current_;            // 当前登录用户：可指向 users_ 或 admins_，不拥有
 
-    static const char* BOOK_FILE;                // 数据文件名：books.txt
-    static const char* USER_FILE;                // users.txt
-    static const char* RECORD_FILE;              // records.txt
+    static const char* BOOK_FILE;
+    static const char* USER_FILE;
+    static const char* ADMIN_FILE;
+    static const char* RECORD_FILE;
 
     /* ---- 菜单与会话 ---- */
     bool mainMenu();                 // 未登录时的主菜单
@@ -45,7 +48,8 @@ private:
     void registerUser();             // 注册学生 / 教师
     void changeMyInfo();             // 修改本人姓名、院系、编号
     void changePassword();           // 修改密码
-    void userManage();               // 管理员的用户管理子菜单
+    void userManage();               // 管理员的学生 / 教师管理子菜单
+    void adminManage();              // 管理员的账号管理子菜单（增删改，需密钥）
 
     /* ---- 图书管理：增删改查 + 增减数量 ---- */
     void listBooks(const std::vector<Book*>& list) const;  // 打印一组图书
@@ -64,7 +68,8 @@ private:
 
     /* ---- 查找辅助 ---- */
     Book*   findBook(const std::string& isbn) const;      // 按 ISBN 精确查找
-    Person* findUser(const std::string& account) const;   // 按账号查找
+    Person* findUser(const std::string& account) const;   // 在学生 / 教师中按账号查找
+    Admin*  findAdmin(const std::string& account) const;  // 在管理员中按账号查找
     Book*   pickBook(const std::string& key) const;       // ISBN 精确 / 书名模糊 / 多本时选编号
     bool    hasUnreturned(const std::string& isbn) const; // 该书是否有人未还（删书前检查）
     void    initDefaultData();                            // 首次运行时造演示数据

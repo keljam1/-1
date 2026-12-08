@@ -8,6 +8,7 @@
 # 运行时由程序自动生成的数据文件（首次运行会重建默认数据）
 books.txt
 users.txt
+admins.txt
 records.txt
 
 # 编辑器 / 系统临时文件

@@ -11,7 +11,7 @@ int main() {
     (void)console;
     try {
         Library lib;                     // 系统对象：内部用 vector<unique_ptr<...>> 管资源
-        lib.load();                      // 启动时从三个 txt 读入数据
+        lib.load();                      // 启动时从四个 txt 读入数据
         lib.run();                       // 进入菜单主循环
     } catch (const std::exception& e) {
         std::cout << ">> 程序异常：" << e.what() << "\n";  // 兜底：异常时给出提示而非闪退

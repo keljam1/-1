@@ -52,8 +52,8 @@ bool BorrowRecord::fromLine(const std::string& line, BorrowRecord& out) {
 Person::Person() {}
 
 Person::Person(const std::string& account, const std::string& password,
-               const std::string& name, const std::string& id, const std::string& dept)
-    : account_(account), password_(password), name_(name), id_(id), dept_(dept) {}
+               const std::string& name, const std::string& dept)
+    : account_(account), password_(password), name_(name), dept_(dept) {}
 
 // 统计未归还本数：遍历自己的记录，只数 returned == false 的
 int Person::currentBorrowCount() const {
@@ -130,25 +130,24 @@ bool Person::returnBook(Book* book, const std::string& date, std::string& msg) {
     return false;
 }
 
-// 序列化：首列写角色名，读文件时据此还原派生类
+// 序列化：角色|账号|密码|姓名|学院，读文件时据此还原派生类
 std::string Person::toLine() const {
-    return roleName() + "|" + account_ + "|" + password_ + "|" + name_
-           + "|" + id_ + "|" + dept_;
+    return roleName() + "|" + account_ + "|" + password_ + "|" + name_ + "|" + dept_;
 }
 
-// 反序列化辅助：把切好的字段回填到公共成员
+// 反序列化辅助：新版 5 列；兼容旧版 6 列（中间多一个已废弃的编号列）
 void Person::setBase(const std::vector<std::string>& f) {
-    account_ = f[1]; password_ = f[2]; name_ = f[3]; id_ = f[4]; dept_ = f[5];
+    account_ = f[1]; password_ = f[2]; name_ = f[3];
+    dept_ = (f.size() >= 6) ? f[5] : f[4];
 }
 
-// 工厂函数：按首列角色名创建 Student / Teacher / Admin，账号为空则判坏行
+// 工厂函数：只创建学生 / 教师，管理员由 Admin::createFromLine 单独处理
 Person* Person::createFromLine(const std::string& line) {
     std::vector<std::string> f = split(line);
-    if (f.size() < 6) return 0;
+    if (f.size() < 5) return 0;
     Person* p = 0;
-    if      (f[0] == "学生")   p = new Student();
-    else if (f[0] == "教师")   p = new Teacher();
-    else if (f[0] == "管理员") p = new Admin();
+    if      (f[0] == "学生") p = new Student();
+    else if (f[0] == "教师") p = new Teacher();
     else return 0;
     p->setBase(f);
     if (p->account_.empty()) { delete p; return 0; }
@@ -156,23 +155,16 @@ Person* Person::createFromLine(const std::string& line) {
 }
 
 /* ---------------- 三种角色的差异实现 ---------------- */
-// 学生：上限 5；不能借电子资源；编号显示"学号"
+// 学生：上限 5；不能借电子资源
 int         Student::maxBorrow() const { return 5; }
 bool        Student::canBorrow(const Book& b) const { return !b.isDigital(); }
 std::string Student::roleName()   const { return "学生"; }
-std::string Student::idLabel()    const { return "学号"; }
 Person*     Student::clone()      const { return new Student(*this); }
+bool        Student::isValidAccount() const { return isValidStudentAccount(account_); }
 
-// 教师：上限 10；所有资源都能借；编号显示"工号"
+// 教师：上限 10；所有资源都能借
 int         Teacher::maxBorrow() const { return 10; }
 bool        Teacher::canBorrow(const Book& /*b*/) const { return true; }
 std::string Teacher::roleName()   const { return "教师"; }
-std::string Teacher::idLabel()    const { return "工号"; }
 Person*     Teacher::clone()      const { return new Teacher(*this); }
-
-// 管理员：上限 0，不能借书；isAdmin() 为 true 决定进入管理菜单
-int         Admin::maxBorrow() const { return 0; }
-bool        Admin::canBorrow(const Book& /*b*/) const { return false; }
-std::string Admin::roleName()   const { return "管理员"; }
-bool        Admin::isAdmin()    const { return true; }
-Person*     Admin::clone()      const { return new Admin(*this); }
+bool        Teacher::isValidAccount() const { return isValidTeacherAccount(account_); }

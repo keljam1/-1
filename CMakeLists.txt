@@ -1,13 +1,5 @@
 # ============================================================================
-# CMake 构建配置（等价于命令行那条 g++ 命令，只给 IDE 看，不参与程序运行逻辑）
-# ----------------------------------------------------------------------------
-# 【答辩定位】老师问「IDE 怎么配置 / 为什么有这个文件」→ 翻这里
-#   · 只列 4 个 .cpp        → add_executable(library ...)
-#   · C++11 标准            → CMAKE_CXX_STANDARD 11
-#   · 编译警告              → target_compile_options(-Wall -Wextra)
-#   · MSVC 中文乱码         → /utf-8
-#   · exe 输出到源码目录    → CMAKE_RUNTIME_OUTPUT_DIRECTORY（保证能找到三个 txt）
-#   · 头文件登记给 IDE      → target_sources(... .h)，仅影响补全跳转，不影响编译
+# CMake 构建配置：列出 5 个 .cpp，C++11，输出到源码目录，静态链接避免缺 DLL
 # ============================================================================
 cmake_minimum_required(VERSION 3.10)
 project(LibrarySystem LANGUAGES CXX)
@@ -24,6 +16,7 @@ add_executable(library
     main.cpp
     Book.cpp
     User.cpp
+    Admin.cpp
     Library.cpp
 )
 
@@ -38,5 +31,7 @@ target_sources(library PRIVATE
 if(MSVC)
     target_compile_options(library PRIVATE /utf-8 /W4)
 else()
+    # -static：把 C++ 运行库打进 exe，避免 VS Code 按 F5 时新控制台找不到 DLL 导致窗口空白
     target_compile_options(library PRIVATE -Wall -Wextra)
+    set_target_properties(library PROPERTIES LINK_FLAGS "-static")
 endif()

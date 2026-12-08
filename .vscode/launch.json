@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "运行（独立窗口，推荐答辩用）",
+      "name": "运行（独立窗口·答辩演示）",
       "type": "cppdbg",
       "request": "launch",
       "program": "${workspaceFolder}\\library.exe",
@@ -11,6 +11,7 @@
       "cwd": "${workspaceFolder}",
       "environment": [],
       "externalConsole": true,
+      "avoidWindowsConsoleRedirection": true,
       "MIMode": "gdb",
       "miDebuggerPath": "D:\\mingw64\\mingw64\\bin\\gdb.exe",
       "setupCommands": [
@@ -23,7 +24,7 @@
       "preLaunchTask": "编译 library.exe"
     },
     {
-      "name": "运行（在 VS Code 终端里）",
+      "name": "备用：终端内运行",
       "type": "cppdbg",
       "request": "launch",
       "program": "${workspaceFolder}\\library.exe",
@@ -32,6 +33,8 @@
       "cwd": "${workspaceFolder}",
       "environment": [],
       "externalConsole": false,
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
       "MIMode": "gdb",
       "miDebuggerPath": "D:\\mingw64\\mingw64\\bin\\gdb.exe",
       "setupCommands": [

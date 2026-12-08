@@ -6,10 +6,15 @@
 #include <fstream>
 #include <sstream>
 
-// 三个数据文件名集中定义，读写双方共用，避免文件名写不一致
+// 四个数据文件名集中定义，读写双方共用
 const char* Library::BOOK_FILE   = "books.txt";
 const char* Library::USER_FILE   = "users.txt";
+const char* Library::ADMIN_FILE  = "admins.txt";
 const char* Library::RECORD_FILE = "records.txt";
+
+// 学生 / 教师固定学院；管理员进入界面的认证密钥
+static const char* const COMPUTER_COLLEGE = "计算机学院";
+static const char* const ADMIN_KEY        = "88888888";
 
 Library::Library() : current_(0) {}   // 构造时没有登录用户
 
@@ -17,67 +22,91 @@ Library::Library() : current_(0) {}   // 构造时没有登录用户
  * 文件读入：对象 ↔ 文本文件，字段用 '|' 分隔，首列是类型 / 角色标记
  * ========================================================================== */
 void Library::load() {
-    books_.clear();                              // 先清空容器，避免重复加载时叠加
+    books_.clear();
     users_.clear();
+    admins_.clear();
     current_ = 0;
 
-    // ---- 1. 先读用户：记录要按账号挂到人身上，人必须先存在 ----
+    // ---- 1. 读学生 / 教师：与管理员分开存放 ----
     std::ifstream finUser(USER_FILE);
     if (finUser.is_open()) {
         std::string line;
-        while (std::getline(finUser, line)) {    // 逐行读，直到文件末尾
-            if (trim(line).empty()) continue;    // 空行跳过
-            Person* p = Person::createFromLine(line);  // 工厂按首列角色造对象
-            if (p) users_.push_back(std::unique_ptr<Person>(p));  // 交给 unique_ptr 管理
+        while (std::getline(finUser, line)) {
+            if (trim(line).empty()) continue;
+            Person* p = Person::createFromLine(line);
+            if (p) users_.push_back(std::unique_ptr<Person>(p));
         }
     }
-    finUser.close();                             // 显式关闭文件流
+    finUser.close();
 
-    // ---- 2. 读图书 ----
+    // ---- 2. 读管理员：独立文件、独立容器、独立工厂 ----
+    std::ifstream finAdmin(ADMIN_FILE);
+    if (finAdmin.is_open()) {
+        std::string line;
+        while (std::getline(finAdmin, line)) {
+            if (trim(line).empty()) continue;
+            Admin* a = Admin::createFromLine(line);
+            if (a) admins_.push_back(std::unique_ptr<Admin>(a));
+        }
+    }
+    finAdmin.close();
+
+    // ---- 3. 读图书 ----
     std::ifstream finBook(BOOK_FILE);
     if (finBook.is_open()) {
         std::string line;
         while (std::getline(finBook, line)) {
             if (trim(line).empty()) continue;
-            Book* b = Book::createFromLine(line);     // 工厂按首列类型造派生类
+            Book* b = Book::createFromLine(line);
             if (b) books_.push_back(std::unique_ptr<Book>(b));
         }
     }
     finBook.close();
 
-    // ---- 3. 读借阅记录并按账号分发给对应读者：扁平文件 → 树形内存 ----
+    // ---- 4. 读借阅记录并按账号挂回读者 ----
     std::ifstream finRec(RECORD_FILE);
     if (finRec.is_open()) {
         std::string line;
         while (std::getline(finRec, line)) {
             if (trim(line).empty()) continue;
             BorrowRecord r;
-            if (!BorrowRecord::fromLine(line, r)) continue;          // 坏行跳过
-            Person* owner = findUser(r.account);                     // 按账号找主人
-            if (!owner) {                                            // 用户已删：不崩，跳过
+            if (!BorrowRecord::fromLine(line, r)) continue;
+            Person* owner = findUser(r.account);
+            if (!owner) {
                 std::cout << ">> 警告：记录对应的账号 " << r.account << " 不存在，已跳过。\n";
                 continue;
             }
-            owner->getRecords().push_back(r);                        // 记录挂到该读者身上
+            owner->getRecords().push_back(r);
         }
     }
     finRec.close();
 
-    if (users_.empty()) initDefaultData();       // 首次运行 / 删掉 txt 后自动重建
+    if (books_.empty() && users_.empty() && admins_.empty()) initDefaultData();
+    if (admins_.empty()) {                       // 防止管理员被删光后系统无法登录
+        admins_.push_back(std::unique_ptr<Admin>(
+            new Admin("admin", "admin123", "系统管理员", "信息中心")));
+        save();
+        std::cout << ">> 管理员账号为空，已重建初始管理员 admin/admin123。\n";
+    }
 
-    // 记录分散在各人身上，只能遍历用户逐个累加来统计总数
     std::size_t recCount = 0;
     for (std::size_t i = 0; i < users_.size(); ++i) recCount += users_[i]->getRecords().size();
     std::cout << ">> 数据加载完成：图书 " << books_.size() << " 种，用户 "
-              << users_.size() << " 个，借阅记录 " << recCount << " 条。\n";
+              << users_.size() << " 个，管理员 " << admins_.size()
+              << " 个，借阅记录 " << recCount << " 条。\n";
 }
 
-// 文件写出：调用各对象的 toLine() 拼成行，依次写入三个 txt
+// 文件写出：学生/教师、管理员、图书、借阅记录分别写回四个 txt
 void Library::save() const {
     std::ofstream foutUser(USER_FILE);
     for (std::size_t i = 0; i < users_.size(); ++i)
         foutUser << users_[i]->toLine() << "\n";
-    foutUser.close();                            // 写完立即关闭，保证落盘
+    foutUser.close();
+
+    std::ofstream foutAdmin(ADMIN_FILE);
+    for (std::size_t i = 0; i < admins_.size(); ++i)
+        foutAdmin << admins_[i]->toLine() << "\n";
+    foutAdmin.close();
 
     std::ofstream foutBook(BOOK_FILE);
     for (std::size_t i = 0; i < books_.size(); ++i)
@@ -85,7 +114,7 @@ void Library::save() const {
     foutBook.close();
 
     std::ofstream foutRec(RECORD_FILE);
-    for (std::size_t i = 0; i < users_.size(); ++i) {          // 记录分散在各人身上，要遍历汇总
+    for (std::size_t i = 0; i < users_.size(); ++i) {
         const std::vector<BorrowRecord>& rs = users_[i]->getRecords();
         for (std::size_t j = 0; j < rs.size(); ++j)
             foutRec << rs[j].toLine() << "\n";
@@ -93,7 +122,7 @@ void Library::save() const {
     foutRec.close();
 }
 
-// 默认演示数据：5 种资源、3 个用户、1 条借阅记录，首次运行时生成并立即存盘
+// 默认演示数据：5 种资源、2 个用户、1 个管理员、1 条借阅记录，首次运行时生成并立即存盘
 void Library::initDefaultData() {
     books_.clear();
     users_.clear();
@@ -109,21 +138,26 @@ void Library::initDefaultData() {
         Book* b = Book::createFromLine(bl[i]);   // 复用同一套工厂解析内置数据
         if (b) books_.push_back(std::unique_ptr<Book>(b));
     }
+    // 管理员独立保存，初始只给一个可登录的种子账号，之后可在界面里增删改
+    admins_.clear();
+    admins_.push_back(std::unique_ptr<Admin>(
+        new Admin("admin", "admin123", "系统管理员", "信息中心")));
+
+    // 学生 / 教师账号必须符合格式，学院统一为计算机学院
     const char* ul[] = {
-        "管理员|admin|admin123|系统管理员|A0001|信息中心",
-        "教师|teacher1|123456|王老师|T1001|计算机学院",
-        "学生|student1|123456|李同学|S2025001|计科2503班"
+        "教师|T1001|123456|王老师|计算机学院",
+        "学生|5120250001|123456|李同学|计算机学院"
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 2; ++i) {
         Person* p = Person::createFromLine(ul[i]);
         if (p) users_.push_back(std::unique_ptr<Person>(p));
     }
     // 一条演示中的借阅：借出 10 天，30 天借期，未逾期
     BorrowRecord r;
-    r.account = "student1"; r.isbn = "9787111001"; r.title = "C++ Primer 中文版";
+    r.account = "5120250001"; r.isbn = "9787111001"; r.title = "C++ Primer 中文版";
     r.borrowDate = addDays(today(), -10);
     r.returnDate = ""; r.returned = false; r.fine = 0.0;
-    Person* s = findUser("student1");
+    Person* s = findUser("5120250001");
     if (s) s->getRecords().push_back(r);
 
     save();
@@ -138,9 +172,14 @@ Book* Library::findBook(const std::string& isbn) const {
     return findPtr(books_, [&isbn](const Book& b) { return b.getIsbn() == isbn; });
 }
 
-// 按账号精确查找一个用户
+// 按账号精确查找一个学生 / 教师
 Person* Library::findUser(const std::string& account) const {
     return findPtr(users_, [&account](const Person& p) { return p.getAccount() == account; });
+}
+
+// 按账号精确查找一个管理员（与普通用户分开）
+Admin* Library::findAdmin(const std::string& account) const {
+    return findPtr(admins_, [&account](const Admin& a) { return a.getAccount() == account; });
 }
 
 // 检查某本书是否还有人没还：删书前必须确认，否则历史记录无法结算
@@ -197,7 +236,7 @@ void Library::showAllBooks() {
 }
 
 // 按关键字查询：书名 / 作者 / ISBN / 出版社四个字段做子串匹配，忽略大小写
-void Library::searchBooks() {
+void Library::searchBooks() {//找书
     std::string key = readLine("请输入关键字（书名 / 作者 / ISBN / 出版社，回车显示全部）: ");
     std::string k = toLower(key);
     std::vector<Book*> hits = filterPtrs(books_, [&k](const Book& b) {
@@ -277,7 +316,7 @@ void Library::removeBook() {
 
 // 增减馆藏：委托给 Book::addCount / subCount，校验通过才存盘
 void Library::changeCount() {
-    Book* b = pickBook(readLine("请输入 ISBN 或书名（0 取消）: "));
+    Book* b = pickBook(readLine("请输入 ISBN 或书名（0 取消）: "));//管理员
     if (!b) return;
     std::cout << "当前：" << *b << "\n";
     std::cout << " 1. 增加馆藏数量   2. 减少馆藏数量\n";
@@ -406,47 +445,88 @@ void Library::showAllRecords() {
 /* ==========================================================================
  * 用户与登录
  * ========================================================================== */
-// 登录：查账号 → 校验密码 → 成功时把 current_ 指向该用户
+// 登录：普通用户校验账号格式 + 学院 + 密码；管理员额外校验认证密钥
 bool Library::login() {
     std::string acc = readLine("账号: ");
     std::string pwd = readLine("密码: ");
+
     Person* p = findUser(acc);
-    if (!p || !p->checkPassword(pwd)) { std::cout << ">> 账号或密码错误。\n"; return false; }
-    current_ = p;                                   // 只指向 users_ 里的对象，不拥有
-    std::cout << ">> 登录成功，欢迎【" << p->roleName() << "】" << p->getName()
-              << "（" << p->idLabel() << ":" << p->getId() << "）\n";
-    return true;
+    if (p) {
+        if (!p->isValidAccount()) {
+            std::cout << ">> 账号格式不合法：教师须 T+4 位数字，学生须 512025+4 位数字。\n";
+            return false;
+        }
+        if (p->getDept() != COMPUTER_COLLEGE) {
+            std::cout << ">> 该账号所属学院不是计算机学院，不允许登录。\n";
+            return false;
+        }
+        if (!p->checkPassword(pwd)) {
+            std::cout << ">> 账号或密码错误。\n";
+            return false;
+        }
+        current_ = p;
+        std::cout << ">> 登录成功，欢迎【" << p->roleName() << "】" << p->getName()
+                  << "（账号:" << p->getAccount() << "，学院:" << p->getDept() << "）\n";
+        return true;
+    }
+
+    Admin* a = findAdmin(acc);
+    if (a) {
+        if (!a->checkPassword(pwd)) {
+            std::cout << ">> 账号或密码错误。\n";
+            return false;
+        }
+        if (readLine("管理员认证密匙: ") != ADMIN_KEY) {
+            std::cout << ">> 认证密匙错误，已拒绝进入管理员界面。\n";
+            return false;
+        }
+        current_ = a;
+        std::cout << ">> 密钥认证通过，欢迎管理员 " << a->getName()
+                  << "（账号:" << a->getAccount() << "）。\n";
+        return true;
+    }
+
+    std::cout << ">> 账号或密码错误。\n";
+    return false;
 }
 
-// 注册：只能自助注册学生 / 教师，管理员由系统预置；账号重复则拒绝
+// 注册：只能自助注册学生 / 教师；账号格式逐个字符校验，学院固定为计算机学院
 void Library::registerUser() {
     std::cout << " 1. 学生   2. 教师\n";
     int t = readInt("请选择注册类型（0 取消）: ");
     if (t < 1 || t > 2) return;
+
     std::string acc = readLine("账号: ");
     if (acc.empty() || acc == "0") return;
-    if (findUser(acc)) { std::cout << ">> 账号已存在。\n"; return; }
+    if (t == 1 && !isValidStudentAccount(acc)) {
+        std::cout << ">> 学生账号格式错误：必须为 5120250000-5120259999。\n";
+        return;
+    }
+    if (t == 2 && !isValidTeacherAccount(acc)) {
+        std::cout << ">> 教师账号格式错误：必须为 T0000-T9999（T 后 4 位数字）。\n";
+        return;
+    }
+    if (findUser(acc) || findAdmin(acc)) { std::cout << ">> 账号已存在。\n"; return; }
+
     std::string pwd  = readLine("密码: ");
     std::string name = readLine("姓名: ");
-    std::string id   = readLine(t == 1 ? "学号: " : "工号: ");
-    std::string dept = readLine("院系 / 班级: ");
     if (pwd.empty() || name.empty()) { std::cout << ">> 信息不完整，注册取消。\n"; return; }
-    Person* p = (t == 1) ? static_cast<Person*>(new Student(acc, pwd, name, id, dept))
-                         : static_cast<Person*>(new Teacher(acc, pwd, name, id, dept));
+
+    Person* p = (t == 1) ? static_cast<Person*>(new Student(acc, pwd, name, COMPUTER_COLLEGE))
+                         : static_cast<Person*>(new Teacher(acc, pwd, name, COMPUTER_COLLEGE));
     users_.push_back(std::unique_ptr<Person>(p));
     save();
-    std::cout << ">> 注册成功，请返回登录。（管理员账号由系统预置，不允许自助注册）\n";
+    std::cout << ">> 注册成功，学院已设为计算机学院，请返回登录。\n";
 }
 
-// 修改本人信息：姓名 / 院系 / 编号，回车表示不改
+// 修改本人信息：只允许改姓名；账号和学院是身份标识，不允许自行修改
 void Library::changeMyInfo() {
     if (!current_) return;
     std::cout << "当前信息：【" << current_->roleName() << "】" << current_->getName()
-              << " " << current_->idLabel() << ":" << current_->getId()
-              << " 院系:" << current_->getDept() << "\n";
-    std::string s = readLine("新姓名（回车不改）: ");          if (!s.empty()) current_->setName(s);
-    s = readLine("新院系 / 班级（回车不改）: ");              if (!s.empty()) current_->setDept(s);
-    s = readLine("新" + current_->idLabel() + "（回车不改）: "); if (!s.empty()) current_->setId(s);
+              << " 账号:" << current_->getAccount()
+              << " 学院:" << current_->getDept() << "\n";
+    std::string s = readLine("新姓名（回车不改）: ");
+    if (!s.empty()) current_->setName(s);
     save();
     std::cout << ">> 已保存。\n";
 }
@@ -465,16 +545,16 @@ void Library::changePassword() {
     std::cout << ">> 密码已修改。\n";
 }
 
-// 管理员用户管理：列用户 + 添加 / 删除 / 修改；禁止删自己和有未还书的人
+// 学生 / 教师管理：只操作 users_，不混入管理员
 void Library::userManage() {
     while (!inputEof()) {
-        std::cout << "\n---------- 用户管理 ----------\n";
+        std::cout << "\n---------- 用户管理（学生 / 教师） ----------\n";
         for (std::size_t i = 0; i < users_.size(); ++i) {
             const Person& p = *users_[i];
             std::cout << " " << (i + 1) << ". [" << p.roleName() << "] " << p.getAccount()
-                      << " " << p.getName() << " " << p.idLabel() << ":" << p.getId()
-                      << " 院系:" << p.getDept() << " 上限:" << p.maxBorrow()
-                      << " 本 借阅中:" << p.currentBorrowCount() << " 本\n";
+                      << " " << p.getName() << " 学院:" << p.getDept()
+                      << " 上限:" << p.maxBorrow() << " 本 借阅中:"
+                      << p.currentBorrowCount() << " 本\n";
         }
         std::cout << " 1. 添加用户   2. 删除用户   3. 修改用户信息   0. 返回\n";
         int op = readInt("请选择: ");
@@ -483,9 +563,6 @@ void Library::userManage() {
         if (op == 2) {
             std::string acc = readLine("请输入要删除的账号（0 取消）: ");
             if (acc.empty() || acc == "0") continue;
-            if (current_ && acc == current_->getAccount()) {
-                std::cout << ">> 不能删除当前登录账号。\n"; continue;
-            }
             Person* target = findUser(acc);
             if (!target) { std::cout << ">> 用户不存在。\n"; continue; }
             if (target->currentBorrowCount() > 0) {
@@ -505,14 +582,86 @@ void Library::userManage() {
             Person* p = findUser(acc);
             if (!p) { std::cout << ">> 用户不存在。\n"; continue; }
             std::string s = readLine("新姓名（回车不改）: "); if (!s.empty()) p->setName(s);
-            s = readLine("新院系（回车不改）: ");             if (!s.empty()) p->setDept(s);
-            s = readLine("新编号（回车不改）: ");             if (!s.empty()) p->setId(s);
+            s = readLine("重置密码（回车不改）: ");         if (!s.empty()) p->setPassword(s);
             save();
             std::cout << ">> 已保存。\n";
             continue;
         }
-        if (op == -1) continue;                    // 非法输入已由 readInt 提示，不重复报错
+        if (op == -1) continue;
         std::cout << ">> 没有该选项。\n";
+    }
+}
+
+// 管理员账号管理：独立增删改，每次操作都要重新输入认证密钥
+void Library::adminManage() {
+    while (!inputEof()) {
+        std::cout << "\n---------- 管理员账号管理 ----------\n";
+        for (std::size_t i = 0; i < admins_.size(); ++i) {
+            const Admin& a = *admins_[i];
+            std::cout << " " << (i + 1) << ". " << a.getAccount()
+                      << " " << a.getName() << "\n";
+        }
+        std::cout << " 1. 添加管理员   2. 删除管理员   3. 修改管理员   0. 返回\n";
+        int op = readInt("请选择: ");
+        if (op == 0) return;
+        if (op < 1 || op > 3) {
+            if (op != -1) std::cout << ">> 没有该选项。\n";
+            continue;
+        }
+        if (readLine("管理员认证密匙: ") != ADMIN_KEY) {
+            std::cout << ">> 认证密匙错误，操作已取消。\n";
+            continue;
+        }
+
+        if (op == 1) {
+            std::string acc = readLine("新管理员账号: ");
+            if (acc.empty() || acc == "0") continue;
+            if (findUser(acc) || findAdmin(acc)) {
+                std::cout << ">> 账号已存在。\n"; continue;
+            }
+            std::string pwd = readLine("密码: ");
+            std::string name = readLine("姓名: ");
+            if (pwd.empty() || name.empty()) {
+                std::cout << ">> 信息不完整，已取消。\n"; continue;
+            }
+            admins_.push_back(std::unique_ptr<Admin>(
+                new Admin(acc, pwd, name, "信息中心")));
+            save();
+            std::cout << ">> 已添加管理员：" << acc << "\n";
+        } else if (op == 2) {
+            std::string acc = readLine("要删除的管理员账号（0 取消）: ");
+            if (acc.empty() || acc == "0") continue;
+            if (current_ && acc == current_->getAccount()) {
+                std::cout << ">> 不能删除当前登录的管理员。\n"; continue;
+            }
+            if (admins_.size() <= 1) {
+                std::cout << ">> 系统至少需要保留一个管理员。\n"; continue;
+            }
+            Admin* target = findAdmin(acc);
+            if (!target) { std::cout << ">> 管理员不存在。\n"; continue; }
+            for (std::vector<std::unique_ptr<Admin> >::iterator it = admins_.begin();
+                 it != admins_.end(); ++it) {
+                if (it->get()->getAccount() == acc) { admins_.erase(it); break; }
+            }
+            save();
+            std::cout << ">> 已删除管理员：" << acc << "\n";
+        } else {
+            std::string acc = readLine("要修改的管理员账号（0 取消）: ");
+            if (acc.empty() || acc == "0") continue;
+            Admin* p = findAdmin(acc);
+            if (!p) { std::cout << ">> 管理员不存在。\n"; continue; }
+            std::string s = readLine("新账号（回车不改）: ");
+            if (!s.empty() && s != "0") {
+                if (findUser(s) || (findAdmin(s) && s != acc)) {
+                    std::cout << ">> 新账号已存在。\n"; continue;
+                }
+                p->setAccount(s);
+            }
+            s = readLine("新密码（回车不改）: "); if (!s.empty()) p->setPassword(s);
+            s = readLine("新姓名（回车不改）: "); if (!s.empty()) p->setName(s);
+            save();
+            std::cout << ">> 已保存。\n";
+        }
     }
 }
 
@@ -538,7 +687,8 @@ bool Library::mainMenu() {
 void Library::readerMenu() {
     while (current_ && !inputEof()) {
         std::cout << "\n===== 【" << current_->roleName() << "】" << current_->getName()
-                  << "（" << current_->idLabel() << ":" << current_->getId()
+                  << "（账号:" << current_->getAccount()
+                  << "，学院:" << current_->getDept()
                   << "，上限 " << current_->maxBorrow() << " 本，借阅中 "
                   << current_->currentBorrowCount() << " 本）=====\n"
                   << " 1. 查询图书 / 资源\n"
@@ -565,20 +715,22 @@ void Library::readerMenu() {
     }
 }
 
-// 管理员菜单：图书增删改查、用户管理、全馆记录；由 isAdmin() 分流进来
+// 管理员菜单：图书管理、普通用户管理、管理员账号管理、全馆记录
 void Library::adminMenu() {
     while (current_ && !inputEof()) {
-        std::cout << "\n===== 【管理员】" << current_->getName() << " =====\n"
+        std::cout << "\n===== 【管理员】" << current_->getName()
+                  << "（账号:" << current_->getAccount() << "） =====\n"
                   << " 1. 显示全部图书（按书名排序）\n"
                   << " 2. 查询图书 / 资源\n"
                   << " 3. 添加图书 / 资源\n"
                   << " 4. 修改图书 / 资源\n"
                   << " 5. 增减馆藏数量\n"
                   << " 6. 删除图书 / 资源\n"
-                  << " 7. 用户管理\n"
-                  << " 8. 查看全馆借阅记录\n"
-                  << " 9. 修改我的信息\n"
-                  << " 10. 修改密码\n"
+                  << " 7. 用户管理（学生 / 教师）\n"
+                  << " 8. 管理员账号管理（增删改）\n"
+                  << " 9. 查看全馆借阅记录\n"
+                  << " 10. 修改我的信息\n"
+                  << " 11. 修改密码\n"
                   << " 0. 退出登录\n";
         int op = readInt("请选择: ");
         if (op == 0) { logout(); return; }
@@ -590,9 +742,10 @@ void Library::adminMenu() {
             case  5: changeCount();     break;
             case  6: removeBook();      break;
             case  7: userManage();      break;
-            case  8: showAllRecords();  break;
-            case  9: changeMyInfo();    break;
-            case 10: changePassword();  break;
+            case  8: adminManage();     break;
+            case  9: showAllRecords();  break;
+            case 10: changeMyInfo();    break;
+            case 11: changePassword();  break;
             case -1: break;
             default: std::cout << ">> 没有该选项。\n";
         }
@@ -614,5 +767,5 @@ void Library::run() {
         }
     }
     save();                                  // 退出前最后保障
-    std::cout << ">> 数据已保存到 books.txt / users.txt / records.txt，再见！\n";
+    std::cout << ">> 数据已保存到 books.txt / users.txt / admins.txt / records.txt，再见！\n";
 }

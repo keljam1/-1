@@ -96,6 +96,25 @@ inline bool isValidIsbn(const std::string& raw) {
 
 inline bool isValidYear(int y) { return y >= 1450 && y <= 2100; }  // 出版年份合理范围
 
+// 教师账号：必须是 T + 4 位数字，逐个字符遍历检查，范围即 T0000-T9999
+inline bool isValidTeacherAccount(const std::string& s) {
+    if (s.size() != 5 || s[0] != 'T') return false;
+    for (std::string::size_type i = 1; i < s.size(); ++i)
+        if (s[i] < '0' || s[i] > '9') return false;   // 发现非数字立即否决
+    return true;
+}
+
+// 学生账号：必须是 512025 + 4 位数字，范围即 5120250000-5120259999
+inline bool isValidStudentAccount(const std::string& s) {
+    if (s.size() != 10) return false;
+    const char* prefix = "512025";
+    for (std::string::size_type i = 0; i < 6; ++i)
+        if (s[i] != prefix[i]) return false;           // 前缀必须完全一致
+    for (std::string::size_type i = 6; i < s.size(); ++i)
+        if (s[i] < '0' || s[i] > '9') return false;     // 后 4 位逐个检查
+    return true;
+}
+
 /* ---------- 4. 日期计算 ----------
  * 借期（30/15/7 天）、应还日期、逾期天数都靠这组函数。
  */
